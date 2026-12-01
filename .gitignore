@@ -1,0 +1,15 @@
+/target
+/testdata
+*.log
+*.db
+*.db-shm
+*.db-wal
+/dist
+/installer/output
+/installer/*.exe
+.idea
+.vs
+.vscode
+*.user
+Thumbs.db
+Desktop.ini
