@@ -21,9 +21,9 @@ Two metrics are reported because Windows treats them differently:
 
 Both were sampled every 15 s with `scripts/measure-memory.ps1` on a release
 build. The window was left open for 5 minutes, then closed to the tray
-(`Visible(false)`, tracking continues) for 10 minutes. The database was an
-isolated `CHRONOS_DATA_DIR`, so the numbers do not depend on the user's history
-size. No `EmptyWorkingSet` or other artificial trimming was used.
+(`Visible(false)`, tracking continues) for 10 minutes. Both runs used the same
+installation database (`%APPDATA%\Chronos`), so the comparison is
+apples-to-apples. No `EmptyWorkingSet` or other artificial trimming was used.
 
 Baseline (Chronos 1.0.0, release):
 
@@ -114,8 +114,8 @@ same tracking output.
 ## Verification
 
 - `cargo fmt`, `cargo check`, `cargo test` (27 tests) and a release build pass.
-- Tracking was verified with the isolated data directory: sessions continue to
-  be written while the window is hidden, and foreground/background time is
-  still attributed.
+- Tracking was verified against the running database: sessions continue to be
+  written while the window is hidden, and foreground/background time is still
+  attributed.
 - Single-instance activation and the tray menu still work.
 - No continuous growth was observed in either phase.
