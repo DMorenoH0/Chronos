@@ -12,8 +12,18 @@ use chrono::{Datelike, NaiveDate};
 use crossbeam_channel::Receiver as CrossbeamReceiver;
 use egui::{Context, RichText};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+/// Set once at startup so background threads (tray, second-instance
+/// activation) can wake the event loop without polling.
+static WAKE_CONTEXT: OnceLock<Context> = OnceLock::new();
+
+pub fn wake_ui() {
+    if let Some(ctx) = WAKE_CONTEXT.get() {
+        ctx.request_repaint();
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -52,17 +62,12 @@ pub struct UiData {
     pub db_bytes: u64,
     pub refreshed: Option<Instant>,
     pub key: String,
+    /// Section whose data is currently resident. Other sections are dropped so
+    /// Chronos never keeps the whole history and all icons in memory at once.
+    pub tab: Option<Tab>,
 }
 
 impl UiData {
-    fn is_stale(&self, key: &str) -> bool {
-        self.key != key
-            || self
-                .refreshed
-                .map(|instant| instant.elapsed() > Duration::from_secs(2))
-                .unwrap_or(true)
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn refresh(
         &mut self,
@@ -72,90 +77,113 @@ impl UiData {
         history_day: NaiveDate,
         history_month: (i32, u32),
         selected_app: Option<&str>,
+        tab: Tab,
     ) {
         let key = format!(
-            "{today}|{stats_days}|{history_day}|{}-{}|{selected_app:?}",
+            "{tab:?}|{today}|{stats_days}|{history_day}|{}-{}|{selected_app:?}",
             history_month.0, history_month.1
         );
         let today_str = day_string(today);
 
-        self.today_apps = db
-            .apps_between(&today_str, &today_str)
-            .unwrap_or_else(|err| {
-                log::warn!("query today apps: {err}");
-                Vec::new()
-            });
-
-        let week_days = date_range(today, 7);
-        let week_totals = db
-            .day_totals(&day_string(week_days[0]), &day_string(today))
-            .unwrap_or_default();
-        self.week = fill_days(&week_days, &week_totals);
-
-        self.hourly = db
-            .hourly_for_day(&today_str)
-            .map(|rows| {
-                let mut out = [(0.0, 0.0); 24];
-                for (index, (fg, bg)) in rows.iter().enumerate() {
-                    out[index] = (*fg as f64, *bg as f64);
-                }
-                out
-            })
-            .unwrap_or([(0.0, 0.0); 24]);
-
-        let range = date_range(today, stats_days);
-        let range_totals = db
-            .day_totals(&day_string(range[0]), &day_string(today))
-            .unwrap_or_default();
-        self.range_days = fill_days(&range, &range_totals);
-        self.range_apps = db
-            .apps_between(&day_string(range[0]), &day_string(today))
-            .unwrap_or_default();
-
-        let history_str = day_string(history_day);
-        self.history_sessions = db.sessions_for_day(&history_str).unwrap_or_default();
-        let fg: i64 = self
-            .history_sessions
-            .iter()
-            .map(|s| s.foreground_secs)
-            .sum();
-        let bg: i64 = self
-            .history_sessions
-            .iter()
-            .map(|s| s.background_secs)
-            .sum();
-        self.history_totals = Some(DayTotal {
-            day: history_str,
-            foreground_secs: fg,
-            background_secs: bg,
-        });
-
-        let (year, month) = history_month;
-        if let Some(first) = NaiveDate::from_ymd_opt(year, month, 1) {
-            let last = if month == 12 {
-                NaiveDate::from_ymd_opt(year + 1, 1, 1)
-            } else {
-                NaiveDate::from_ymd_opt(year, month + 1, 1)
-            }
-            .and_then(|date| date.pred_opt())
-            .unwrap_or(first);
-            self.month_totals = db
-                .day_totals(&day_string(first), &day_string(last))
-                .unwrap_or_default();
+        // Drop the previous section's rows when switching tabs. Queries below
+        // only populate what the active section actually renders.
+        if self.tab != Some(tab) {
+            *self = UiData::default();
+            self.tab = Some(tab);
         }
 
-        self.known_apps = db.known_apps(200).unwrap_or_default();
-        self.session_count = db.session_count().unwrap_or(0);
-        self.db_bytes = db.size_bytes();
+        match tab {
+            Tab::Dashboard => {
+                self.today_apps = db
+                    .apps_between(&today_str, &today_str)
+                    .unwrap_or_else(|err| {
+                        log::warn!("query today apps: {err}");
+                        Vec::new()
+                    });
 
-        if let Some(app_id) = selected_app {
-            let detail_days = date_range(today, 7);
-            let totals = db
-                .app_daily(app_id, &day_string(detail_days[0]), &day_string(today))
-                .unwrap_or_default();
-            self.app_detail = fill_days(&detail_days, &totals);
-        } else {
-            self.app_detail.clear();
+                let week_days = date_range(today, 7);
+                let week_totals = db
+                    .day_totals(&day_string(week_days[0]), &day_string(today))
+                    .unwrap_or_default();
+                self.week = fill_days(&week_days, &week_totals);
+
+                self.hourly = db
+                    .hourly_for_day(&today_str)
+                    .map(|rows| {
+                        let mut out = [(0.0, 0.0); 24];
+                        for (index, (fg, bg)) in rows.iter().enumerate() {
+                            out[index] = (*fg as f64, *bg as f64);
+                        }
+                        out
+                    })
+                    .unwrap_or([(0.0, 0.0); 24]);
+            }
+            Tab::Applications => {
+                self.today_apps = db
+                    .apps_between(&today_str, &today_str)
+                    .unwrap_or_else(|err| {
+                        log::warn!("query today apps: {err}");
+                        Vec::new()
+                    });
+
+                if let Some(app_id) = selected_app {
+                    let detail_days = date_range(today, 7);
+                    let totals = db
+                        .app_daily(app_id, &day_string(detail_days[0]), &day_string(today))
+                        .unwrap_or_default();
+                    self.app_detail = fill_days(&detail_days, &totals);
+                } else {
+                    self.app_detail.clear();
+                }
+            }
+            Tab::Statistics => {
+                let range = date_range(today, stats_days);
+                let range_totals = db
+                    .day_totals(&day_string(range[0]), &day_string(today))
+                    .unwrap_or_default();
+                self.range_days = fill_days(&range, &range_totals);
+                self.range_apps = db
+                    .apps_between(&day_string(range[0]), &day_string(today))
+                    .unwrap_or_default();
+            }
+            Tab::History => {
+                let history_str = day_string(history_day);
+                self.history_sessions = db.sessions_for_day(&history_str).unwrap_or_default();
+                let fg: i64 = self
+                    .history_sessions
+                    .iter()
+                    .map(|s| s.foreground_secs)
+                    .sum();
+                let bg: i64 = self
+                    .history_sessions
+                    .iter()
+                    .map(|s| s.background_secs)
+                    .sum();
+                self.history_totals = Some(DayTotal {
+                    day: history_str,
+                    foreground_secs: fg,
+                    background_secs: bg,
+                });
+
+                let (year, month) = history_month;
+                if let Some(first) = NaiveDate::from_ymd_opt(year, month, 1) {
+                    let last = if month == 12 {
+                        NaiveDate::from_ymd_opt(year + 1, 1, 1)
+                    } else {
+                        NaiveDate::from_ymd_opt(year, month + 1, 1)
+                    }
+                    .and_then(|date| date.pred_opt())
+                    .unwrap_or(first);
+                    self.month_totals = db
+                        .day_totals(&day_string(first), &day_string(last))
+                        .unwrap_or_default();
+                }
+            }
+            Tab::Settings => {
+                self.known_apps = db.known_apps(120).unwrap_or_default();
+                self.session_count = db.session_count().unwrap_or(0);
+                self.db_bytes = db.size_bytes();
+            }
         }
 
         self.key = key;
@@ -194,6 +222,7 @@ pub struct ChronosApp {
     window_handle: Option<isize>,
     hidden: bool,
     quitting: bool,
+    ui_released: bool,
     frames: u64,
     start_hidden: bool,
     startup_failed: Option<String>,
@@ -207,6 +236,7 @@ impl ChronosApp {
         activation_rx: CrossbeamReceiver<()>,
         start_hidden: bool,
     ) -> Self {
+        let _ = WAKE_CONTEXT.get_or_init(|| cc.egui_ctx.clone());
         theme::install_fonts(&cc.egui_ctx);
         let dark = theme::effective_dark(settings.theme);
         theme::apply(
@@ -235,7 +265,12 @@ impl ChronosApp {
         };
 
         let tray_png: &[u8] = include_bytes!("../assets/icons/tray.png");
-        let tray = match Tray::create(tray_png, settings.tracking_enabled, "Chronos") {
+        let tray = match Tray::create(
+            tray_png,
+            settings.tracking_enabled,
+            "Chronos",
+            cc.egui_ctx.clone(),
+        ) {
             Ok(tray) => {
                 let _ = tray.set_visible(settings.show_tray_icon);
                 Some(tray)
@@ -279,6 +314,7 @@ impl ChronosApp {
             window_handle: None,
             hidden: false,
             quitting: false,
+            ui_released: false,
             frames: 0,
             start_hidden,
             startup_failed: None,
@@ -293,7 +329,8 @@ impl ChronosApp {
         };
         let stats_days = if self.stats_period == 0 { 7 } else { 30 };
         let probe = format!(
-            "{}|{}|{}|{}-{}|{:?}",
+            "{:?}|{}|{}|{}|{}-{}|{:?}",
+            self.tab,
             today(),
             stats_days,
             self.history_day,
@@ -306,7 +343,7 @@ impl ChronosApp {
             || self
                 .data
                 .refreshed
-                .map(|instant| instant.elapsed() > Duration::from_secs(2))
+                .map(|instant| instant.elapsed() > Duration::from_secs(5))
                 .unwrap_or(true)
         {
             self.data.refresh(
@@ -316,6 +353,7 @@ impl ChronosApp {
                 self.history_day,
                 self.history_month,
                 self.selected_app.as_deref(),
+                self.tab,
             );
         }
     }
@@ -466,6 +504,9 @@ impl ChronosApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.hidden = true;
+            // Run one more (logic-only) pass so caches are released even if
+            // no other event arrives while Chronos sits in the tray.
+            ctx.request_repaint();
             log::info!("window hidden; tracking continues in background");
         }
     }
@@ -475,6 +516,19 @@ impl ChronosApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         self.hidden = false;
+        // eframe uses a logic-only pass while hidden; request a real UI pass.
+        ctx.request_repaint();
+    }
+
+    /// Releases the per-section query results, icon textures and live list
+    /// while Chronos lives only in the tray. Tracking keeps running.
+    fn release_ui_memory(&mut self) {
+        self.icons.clear();
+        self.data = UiData::default();
+        // Drop the UI's copy of the live list; the tracker keeps its own.
+        self.snapshot.live.clear();
+        self.snapshot.live.shrink_to_fit();
+        log::info!("UI caches released while minimized");
     }
 
     fn handle_tray(&mut self, ctx: &Context) {
@@ -671,18 +725,45 @@ impl eframe::App for ChronosApp {
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.handle_activation(ctx);
         if let Ok(snapshot) = self.snapshot_shared.lock() {
-            self.snapshot = snapshot.clone();
+            if self.hidden {
+                // Only the tray tooltip/pause state matters while hidden; do
+                // not clone the live application list that is about to be
+                // released anyway.
+                self.snapshot.tracking = snapshot.tracking;
+                self.snapshot.paused = snapshot.paused;
+                self.snapshot.locked = snapshot.locked;
+                self.snapshot.idle = snapshot.idle;
+                self.snapshot.today_foreground = snapshot.today_foreground;
+                self.snapshot.today_background = snapshot.today_background;
+                self.snapshot.apps_open = snapshot.apps_open;
+                self.snapshot.error = snapshot.error.clone();
+                self.snapshot.live.clear();
+            } else {
+                self.snapshot = snapshot.clone();
+            }
         }
         self.handle_tray(ctx);
         if self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
         }
-        let repaint = if self.hidden {
-            Duration::from_millis(1200)
+
+        if self.hidden {
+            if !self.ui_released {
+                self.release_ui_memory();
+                self.ui_released = true;
+            }
+            // Nothing is visible. Do not schedule repaints: tray callbacks,
+            // a second instance or a power event wake us on demand.
         } else {
-            Duration::from_millis(500)
-        };
-        ctx.request_repaint_after(repaint);
+            if self.ui_released {
+                self.ui_released = false;
+                self.refresh_data(true);
+            }
+            // One low-frequency tick keeps live durations current. While
+            // hidden there is no timer at all.
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
     }
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -693,6 +774,7 @@ impl eframe::App for ChronosApp {
             if self.tray.is_some() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                 self.hidden = true;
+                ctx.request_repaint();
                 log::info!("started minimized to the system tray");
             }
         }

@@ -30,12 +30,6 @@ pub struct Span {
     pub last_seen: i64,
 }
 
-impl Span {
-    pub fn total(&self) -> f64 {
-        self.foreground + self.background
-    }
-}
-
 #[derive(Debug, Clone)]
 pub enum SpanEvent {
     Started(Span),

@@ -28,13 +28,7 @@ pub fn foreground_window() -> Option<WindowInfo> {
         hwnd: hwnd.0 as isize,
         pid,
         title: window_title(hwnd),
-        cloaked: false,
-        minimized: false,
     })
-}
-
-pub fn foreground_pid() -> Option<u32> {
-    foreground_window().map(|w| w.pid)
 }
 
 /// Milliseconds since the last user input (keyboard or mouse).

@@ -113,6 +113,7 @@ fn main() -> eframe::Result {
     let (activation_tx, activation_rx) = crossbeam_channel::unbounded();
     if let Err(err) = windows::single_instance::spawn_activation_listener(move || {
         let _ = activation_tx.send(());
+        app::wake_ui();
     }) {
         log::warn!("activation listener unavailable: {err}");
     }

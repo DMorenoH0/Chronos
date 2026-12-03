@@ -95,7 +95,8 @@ tracked with `PRAGMA user_version` and applied on the writer connection at
 startup.
 
 The UI opens a separate read-only connection (WAL allows concurrent readers),
-refreshes about every two seconds, and keeps icons in a small in-memory cache.
+queries only the rows needed by the active section, refreshes about every five
+seconds, and keeps icons in a bounded in-memory cache.
 
 ## Native events
 
@@ -119,6 +120,12 @@ segmented control, navigation icons and icon cache used by all sections.
 The main window is rendered as one root `Ui` with a left navigation panel, a
 top bar and a central panel. Settings edits are applied optimistically and
 saved atomically (`config.json.tmp` → rename).
+
+When the window is hidden to the tray, eframe runs in logic-only mode: no
+repaint timer is scheduled and the section data, live list and icon textures
+are released. Tray interactions, second-instance activation and system events
+wake the loop on demand; the tracker thread keeps running independently. See
+[RECOVERY_STATUS.md](../RECOVERY_STATUS.md) for measurements.
 
 Backdrops use `DwmSetWindowAttribute` with `DWMWA_SYSTEMBACKDROP_TYPE`:
 

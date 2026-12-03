@@ -6,7 +6,7 @@
 use anyhow::Result;
 use crossbeam_channel::Sender;
 use std::sync::OnceLock;
-use windows::core::{w, PCWSTR};
+use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{
@@ -163,9 +163,5 @@ pub fn start_listener(sender: Sender<SystemEvent>) -> Result<()> {
 }
 
 /// Placeholder so the module is usable on non-Windows builds during analysis.
-pub fn dummy_class_name() -> PCWSTR {
-    w!("Chronos.NativeEvents")
-}
-
 #[allow(dead_code)]
 fn _assert_send(_: WINDOW_STYLE) {}

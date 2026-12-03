@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
@@ -53,12 +53,11 @@ pub struct ProcEntry {
     pub exe_name: String,
 }
 
-/// Snapshot of the process tree (pid + parent pid + image name).
-pub fn process_snapshot() -> Vec<ProcEntry> {
-    let mut out = Vec::with_capacity(256);
+fn process_snapshot_into(out: &mut Vec<ProcEntry>) {
+    out.clear();
     unsafe {
         let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return out;
+            return;
         };
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
@@ -83,14 +82,24 @@ pub fn process_snapshot() -> Vec<ProcEntry> {
         }
         let _ = CloseHandle(snapshot);
     }
-    out
 }
 
+/// Refills an existing map to avoid allocating a new hash table on every scan.
+pub fn process_map_into(out: &mut HashMap<u32, ProcEntry>) {
+    out.clear();
+    let mut entries = Vec::new();
+    process_snapshot_into(&mut entries);
+    out.reserve(entries.len());
+    for entry in entries {
+        out.insert(entry.pid, entry);
+    }
+}
+
+#[cfg(test)]
 pub fn process_map() -> HashMap<u32, ProcEntry> {
-    process_snapshot()
-        .into_iter()
-        .map(|entry| (entry.pid, entry))
-        .collect()
+    let mut map = HashMap::new();
+    process_map_into(&mut map);
+    map
 }
 
 #[derive(Debug, Clone, Default)]
@@ -182,24 +191,6 @@ pub fn file_meta(path: &Path) -> FileMeta {
 }
 
 /// Whether the given handle still refers to a live process.
-pub fn is_process_alive(pid: u32) -> bool {
-    unsafe {
-        match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
-            Ok(handle) => {
-                let _ = CloseHandle(handle);
-                true
-            }
-            Err(_) => false,
-        }
-    }
-}
-
-pub fn exe_stem(path: &Path) -> String {
-    path.file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_default()
-}
-
 pub fn exe_file_name(path: &Path) -> Option<String> {
     path.file_name().map(|s| s.to_string_lossy().to_lowercase())
 }
@@ -237,12 +228,6 @@ pub fn prettify_stem(stem: &str) -> String {
 }
 
 /// Handles are not `Send`; this is only used to close them from helper code.
-pub fn close_handle(handle: HANDLE) {
-    unsafe {
-        let _ = CloseHandle(handle);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

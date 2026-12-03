@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
-    pub dark: bool,
     pub bg: Color32,
     pub panel: Color32,
     pub card: Color32,
@@ -20,14 +19,12 @@ pub struct Palette {
     pub teal: Color32,
     pub danger: Color32,
     pub good: Color32,
-    pub plot_grid: Color32,
 }
 
 pub fn palette(dark: bool, translucent: bool) -> Palette {
     let alpha = |base: u8| if translucent { base } else { 255 };
     if dark {
         Palette {
-            dark: true,
             bg: Color32::from_rgba_unmultiplied(12, 14, 19, alpha(0)),
             panel: Color32::from_rgba_unmultiplied(17, 20, 27, alpha(176)),
             card: Color32::from_rgba_unmultiplied(25, 29, 38, alpha(214)),
@@ -40,11 +37,9 @@ pub fn palette(dark: bool, translucent: bool) -> Palette {
             teal: Color32::from_rgb(79, 209, 197),
             danger: Color32::from_rgb(255, 107, 129),
             good: Color32::from_rgb(86, 214, 156),
-            plot_grid: Color32::from_rgba_unmultiplied(255, 255, 255, 16),
         }
     } else {
         Palette {
-            dark: false,
             bg: Color32::from_rgba_unmultiplied(244, 246, 251, alpha(0)),
             panel: Color32::from_rgba_unmultiplied(255, 255, 255, alpha(190)),
             card: Color32::from_rgba_unmultiplied(255, 255, 255, alpha(228)),
@@ -57,7 +52,6 @@ pub fn palette(dark: bool, translucent: bool) -> Palette {
             teal: Color32::from_rgb(30, 163, 152),
             danger: Color32::from_rgb(208, 60, 88),
             good: Color32::from_rgb(24, 158, 108),
-            plot_grid: Color32::from_rgba_unmultiplied(20, 26, 44, 18),
         }
     }
 }
@@ -162,6 +156,10 @@ pub fn apply(ctx: &egui::Context, dark: bool, translucent: bool) {
         egui::Visuals::light()
     };
     visuals.dark_mode = dark;
+    // Subpixel binning caches up to four atlas copies per glyph. The visual
+    // difference is minor and disabling it keeps the font atlas considerably
+    // smaller, which matters for a tray-resident background app.
+    visuals.text_options.subpixel_binning = false;
     visuals.override_text_color = Some(p.text);
     visuals.panel_fill = p.panel;
     visuals.window_fill = p.card;

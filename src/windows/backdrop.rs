@@ -62,8 +62,3 @@ pub fn apply(hwnd: HWND, mode: BackdropMode, dark: bool) -> bool {
     }
     true
 }
-
-pub fn set_dark_titlebar(hwnd: HWND, dark: bool) {
-    let value: u32 = u32::from(dark);
-    set_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &value);
-}

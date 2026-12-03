@@ -108,10 +108,6 @@ impl IdentityResolver {
         }
     }
 
-    pub fn settings(&self) -> &Settings {
-        &self.settings
-    }
-
     pub fn set_settings(&mut self, settings: Settings) {
         self.settings = settings;
         self.meta_cache.clear();

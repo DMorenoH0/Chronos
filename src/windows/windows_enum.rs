@@ -4,7 +4,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_OWNER,
+    GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, GWL_EXSTYLE, GW_OWNER,
     WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
@@ -14,14 +14,6 @@ pub struct WindowInfo {
     pub hwnd: isize,
     pub pid: u32,
     pub title: String,
-    pub cloaked: bool,
-    pub minimized: bool,
-}
-
-impl WindowInfo {
-    pub fn handle(&self) -> HWND {
-        HWND(self.hwnd as *mut std::ffi::c_void)
-    }
 }
 
 const SHELL_CLASSES: &[&str] = &[
@@ -115,8 +107,6 @@ unsafe extern "system" fn enum_callback(hwnd: HWND, lparam: LPARAM) -> windows::
                         hwnd: hwnd.0 as isize,
                         pid,
                         title,
-                        cloaked,
-                        minimized: IsIconic(hwnd).as_bool(),
                     });
                 }
             }

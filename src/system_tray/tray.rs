@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use std::sync::Arc;
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 pub enum TrayAction {
@@ -19,17 +20,23 @@ const ID_QUIT: &str = "chronos.quit";
 pub struct Tray {
     icon: TrayIcon,
     _menu: Menu,
-    open_item: MenuItem,
     pause_item: MenuItem,
-    summary_item: MenuItem,
-    _separator: PredefinedMenuItem,
-    quit_item: MenuItem,
     paused: bool,
+    tooltip: String,
+    actions: crossbeam_channel::Receiver<TrayAction>,
 }
 
 impl Tray {
     /// Must be created on the UI thread (winit pumps the Win32 message loop).
-    pub fn create(tray_png: &[u8], paused: bool, tooltip: &str) -> Result<Self> {
+    ///
+    /// Tray callbacks wake the (possibly hidden) eframe event loop directly,
+    /// so Chronos does not need a polling repaint timer while it is minimized.
+    pub fn create(
+        tray_png: &[u8],
+        paused: bool,
+        tooltip: &str,
+        ctx: egui::Context,
+    ) -> Result<Self> {
         let image = image::load_from_memory(tray_png)?.to_rgba8();
         let (width, height) = image.dimensions();
         let icon = Icon::from_rgba(image.into_raw(), width, height)?;
@@ -55,43 +62,63 @@ impl Tray {
             .with_menu_on_left_click(false)
             .build()?;
 
-        Ok(Self {
-            icon,
-            _menu: menu,
-            open_item,
-            pause_item,
-            summary_item,
-            _separator: separator,
-            quit_item,
-            paused,
-        })
-    }
+        // Forward native tray/menu events into a small channel and wake the UI.
+        // The egui context is cheap to clone and `request_repaint` is thread-safe.
+        let (action_tx, action_rx) = crossbeam_channel::unbounded();
 
-    /// Drains tray/menu events. Called once per UI frame.
-    pub fn poll(&self) -> Vec<TrayAction> {
-        let mut actions = Vec::new();
-        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+        let tray_tx = action_tx.clone();
+        let tray_ctx = ctx.clone();
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            // Any interaction (click, hover) refreshes the tooltip and wakes
+            // the hidden window; only a left click opens it.
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
             } = event
             {
-                actions.push(TrayAction::Open);
+                let _ = tray_tx.send(TrayAction::Open);
             }
-        }
-        while let Ok(event) = MenuEvent::receiver().try_recv() {
-            if event.id == self.open_item.id() {
-                actions.push(TrayAction::Open);
-            } else if event.id == self.pause_item.id() {
-                actions.push(TrayAction::TogglePause);
-            } else if event.id == self.summary_item.id() {
-                actions.push(TrayAction::Summary);
-            } else if event.id == self.quit_item.id() {
-                actions.push(TrayAction::Quit);
+            tray_ctx.request_repaint();
+        }));
+
+        let open_id = open_item.id().clone();
+        let pause_id = pause_item.id().clone();
+        let summary_id = summary_item.id().clone();
+        let quit_id = quit_item.id().clone();
+        let menu_tx = action_tx;
+        let menu_ctx = ctx;
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+            let action = if event.id == open_id {
+                Some(TrayAction::Open)
+            } else if event.id == pause_id {
+                Some(TrayAction::TogglePause)
+            } else if event.id == summary_id {
+                Some(TrayAction::Summary)
+            } else if event.id == quit_id {
+                Some(TrayAction::Quit)
+            } else {
+                None
+            };
+            if let Some(action) = action {
+                let _ = menu_tx.send(action);
+                menu_ctx.request_repaint();
             }
-        }
-        actions
+        })));
+
+        Ok(Self {
+            icon,
+            _menu: menu,
+            pause_item,
+            paused,
+            tooltip: tooltip.to_owned(),
+            actions: action_rx,
+        })
+    }
+
+    /// Drains tray/menu events. Called once per UI frame.
+    pub fn poll(&self) -> Vec<TrayAction> {
+        self.actions.try_iter().collect()
     }
 
     pub fn set_paused(&mut self, paused: bool) {
@@ -106,12 +133,13 @@ impl Tray {
         let _ = self.icon.set_visible(visible);
     }
 
-    pub fn set_tooltip(&self, text: &str) {
+    pub fn set_tooltip(&mut self, text: &str) {
+        if self.tooltip == text {
+            return;
+        }
+        self.tooltip.clear();
+        self.tooltip.push_str(text);
         let _ = self.icon.set_tooltip(Some(text));
-    }
-
-    pub fn set_summary_hint(&self, text: &str) {
-        self.summary_item.set_text(text);
     }
 }
 

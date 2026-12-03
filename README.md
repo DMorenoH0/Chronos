@@ -59,6 +59,21 @@ is written in Rust. No Electron, no WebView, no JavaScript, no Python runtime.
   - Start with Windows, tracking on/off, poll frequency, idle threshold,
     exclusions, data retention, theme and backdrop.
 
+## Memory footprint
+
+Chronos is designed to live in the tray. While the window is hidden it runs no
+repaint loop, releases its query results and icon textures, and only wakes on
+tray or system events; the tracker keeps sampling in the background. The full
+measurement method and before/after numbers are in
+[RECOVERY_STATUS.md](RECOVERY_STATUS.md).
+
+On the development machine (release build, Windows 11, RTX 5070), Chronos uses
+about 61–62 MB of private working set with the window open and about 65 MB in
+the tray, with no growth over a 10-minute hidden run; background CPU while
+hidden dropped by roughly 28 %. A blank eframe window measures 43–96 MB on the
+same machine, so most of the remainder is the OpenGL/egui runtime rather than
+Chronos data. Full method and numbers: [RECOVERY_STATUS.md](RECOVERY_STATUS.md).
+
 ## Install
 
 Download `Chronos_Setup.exe` from the [latest release](../../releases/latest)

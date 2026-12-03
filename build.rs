@@ -13,8 +13,8 @@ fn main() {
         res.set("LegalCopyright", "MIT License");
         res.set("OriginalFilename", "Chronos.exe");
         res.set("InternalName", "Chronos");
-        res.set("ProductVersion", "1.0.0");
-        res.set("FileVersion", "1.0.0.0");
+        res.set("ProductVersion", "1.1.0");
+        res.set("FileVersion", "1.1.0.0");
         if let Err(err) = res.compile() {
             println!("cargo:warning=winresource failed: {err}");
         }

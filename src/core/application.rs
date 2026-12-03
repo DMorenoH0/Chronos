@@ -9,7 +9,6 @@ pub struct LiveApp {
     pub name: String,
     pub foreground_secs: f64,
     pub background_secs: f64,
-    pub is_foreground: bool,
 }
 
 impl LiveApp {
@@ -63,7 +62,6 @@ mod tests {
             name: "A".into(),
             foreground_secs: 2.0,
             background_secs: 1.0,
-            is_foreground: true,
         }];
         merge_live(&mut usage, &live);
         assert_eq!(usage[0].foreground_secs, 120);
@@ -78,7 +76,6 @@ mod tests {
             name: "B".into(),
             foreground_secs: 5.0,
             background_secs: 0.0,
-            is_foreground: true,
         }];
         merge_live(&mut usage, &live);
         assert_eq!(usage.len(), 1);

@@ -35,13 +35,11 @@ pub struct TrackerSnapshot {
     pub paused: bool,
     pub locked: bool,
     pub idle: bool,
-    pub foreground_app: Option<String>,
     pub foreground_name: Option<String>,
     pub live: Vec<LiveApp>,
     pub today_foreground: f64,
     pub today_background: f64,
     pub apps_open: usize,
-    pub last_update: i64,
     pub error: Option<String>,
 }
 
@@ -51,7 +49,6 @@ pub enum TrackerCommand {
     Reload(Settings),
     PurgeBefore(String),
     DeleteAll,
-    FlushNow,
     Shutdown,
 }
 
@@ -304,7 +301,6 @@ impl Tracker {
                     Err(err) => self.last_error = Some(format!("Error al borrar datos: {err}")),
                 }
             }
-            TrackerCommand::FlushNow => self.flush(now),
             TrackerCommand::Shutdown => {
                 self.flush(now);
                 return false;
@@ -409,7 +405,7 @@ impl Tracker {
 
     fn scan_windows(&mut self) {
         self.last_scan = Instant::now();
-        self.procs = process_info::process_map();
+        process_info::process_map_into(&mut self.procs);
         self.windows = windows_enum::open_windows();
         let mut open_apps = HashSet::with_capacity(self.windows.len());
         self.app_windows.clear();
@@ -424,6 +420,10 @@ impl Tracker {
                     .insert(app.app_id.clone(), app.exe_path.clone());
             }
         }
+        // Do not keep executable metadata for applications that are no longer
+        // open; the set is repopulated by the next scan.
+        self.app_exe_paths
+            .retain(|app_id, _| open_apps.contains(app_id));
         self.open_apps = open_apps;
     }
 
@@ -549,46 +549,49 @@ impl Tracker {
         }
     }
 
-    fn publish(&mut self, now: i64) {
-        let foreground_id = self
-            .foreground
-            .as_ref()
-            .map(|app| app.app_id.as_str())
-            .filter(|_| !self.idle && self.tracking_active());
-        let mut live: Vec<LiveApp> = self
-            .sessions
-            .spans()
-            .map(|span| LiveApp {
-                app_id: span.app_id.clone(),
-                name: span.name.clone(),
-                foreground_secs: span.foreground,
-                background_secs: span.background,
-                is_foreground: foreground_id == Some(span.app_id.as_str()),
-            })
-            .collect();
-        live.sort_by(|a, b| {
-            b.total_secs()
-                .total_cmp(&a.total_secs())
-                .then_with(|| a.name.cmp(&b.name))
-        });
-
+    fn publish(&mut self, _now: i64) {
         let (today_foreground, today_background) = self.sessions.today_totals();
-        let snapshot = TrackerSnapshot {
-            tracking: self.settings.tracking_enabled,
-            paused: self.paused,
-            locked: self.locked,
-            idle: self.idle,
-            foreground_app: self.foreground.as_ref().map(|app| app.app_id.clone()),
-            foreground_name: self.foreground.as_ref().map(|app| app.name.clone()),
-            live,
-            today_foreground,
-            today_background,
-            apps_open: self.open_apps.len(),
-            last_update: now,
-            error: self.last_error.clone(),
-        };
+        // Update the shared snapshot in place. This reuses the live-vector
+        // capacity and the existing strings instead of rebuilding and
+        // reallocating the whole snapshot on every one-second tick.
         if let Ok(mut shared) = self.snapshot.lock() {
-            *shared = snapshot;
+            shared.tracking = self.settings.tracking_enabled;
+            shared.paused = self.paused;
+            shared.locked = self.locked;
+            shared.idle = self.idle;
+            shared.today_foreground = today_foreground;
+            shared.today_background = today_background;
+            shared.apps_open = self.open_apps.len();
+            match self.foreground.as_ref().map(|app| app.name.as_str()) {
+                Some(name) => match &mut shared.foreground_name {
+                    Some(existing) if existing == name => {}
+                    slot => *slot = Some(name.to_owned()),
+                },
+                None => shared.foreground_name = None,
+            }
+            match &self.last_error {
+                Some(err) => {
+                    if shared.error.as_deref() != Some(err.as_str()) {
+                        shared.error = Some(err.clone());
+                    }
+                }
+                None => shared.error = None,
+            }
+
+            shared.live.clear();
+            shared
+                .live
+                .extend(self.sessions.spans().map(|span| LiveApp {
+                    app_id: span.app_id.clone(),
+                    name: span.name.clone(),
+                    foreground_secs: span.foreground,
+                    background_secs: span.background,
+                }));
+            shared.live.sort_by(|a, b| {
+                b.total_secs()
+                    .total_cmp(&a.total_secs())
+                    .then_with(|| a.name.cmp(&b.name))
+            });
         }
         let _ = self.started_at;
     }

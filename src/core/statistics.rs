@@ -46,14 +46,6 @@ pub fn format_clock(ts: i64) -> String {
         .unwrap_or_else(|| "--:--".into())
 }
 
-pub fn format_clock_long(ts: i64) -> String {
-    chrono::Local
-        .timestamp_opt(ts, 0)
-        .single()
-        .map(|dt| dt.format("%H:%M:%S").to_string())
-        .unwrap_or_else(|| "--:--".into())
-}
-
 pub fn today() -> NaiveDate {
     Local::now().date_naive()
 }
@@ -64,10 +56,6 @@ pub fn day_string(date: NaiveDate) -> String {
 
 pub fn parse_day(day: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()
-}
-
-pub fn days_back(from: NaiveDate, days: i64) -> NaiveDate {
-    from - Duration::days(days.max(0))
 }
 
 /// Inclusive list of the last `days` dates ending at `end`.

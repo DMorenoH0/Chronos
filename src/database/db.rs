@@ -2,10 +2,9 @@
 //! UI thread through a second connection (WAL mode).
 
 use super::migrations;
-use super::models::{AppDaily, AppUsage, DayTotal, SessionRow};
+use super::models::{AppUsage, DayTotal, SessionRow};
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -30,6 +29,7 @@ impl Database {
         })
     }
 
+    #[cfg(test)]
     pub fn in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         Self::configure(&conn)?;
@@ -44,7 +44,7 @@ impl Database {
             "PRAGMA synchronous=NORMAL;
              PRAGMA foreign_keys=ON;
              PRAGMA temp_store=MEMORY;
-             PRAGMA cache_size=-4000;",
+             PRAGMA cache_size=-2000;",
         )?;
         Ok(())
     }
@@ -95,21 +95,6 @@ impl Database {
             .optional()?
             .flatten();
         Ok(blob)
-    }
-
-    pub fn icons(&self) -> Result<HashMap<String, Vec<u8>>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT app_id, icon_png FROM apps WHERE icon_png IS NOT NULL")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
-        })?;
-        let mut map = HashMap::new();
-        for row in rows {
-            let (id, png) = row?;
-            map.insert(id, png);
-        }
-        Ok(map)
     }
 
     pub fn insert_span(&self, app_id: &str, start_ts: i64, day: &str) -> Result<i64> {
@@ -247,7 +232,7 @@ impl Database {
 
     pub fn sessions_for_day(&self, day: &str) -> Result<Vec<SessionRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT s.id, s.app_id, a.name, s.start_ts, s.end_ts,
+            "SELECT s.app_id, a.name, s.start_ts, s.end_ts,
                     s.foreground_secs, s.background_secs, a.icon_png
              FROM sessions s
              JOIN apps a ON a.app_id = s.app_id
@@ -256,14 +241,13 @@ impl Database {
         )?;
         let rows = stmt.query_map(params![day], |row| {
             Ok(SessionRow {
-                id: row.get(0)?,
-                app_id: row.get(1)?,
-                name: row.get(2)?,
-                start_ts: row.get(3)?,
-                end_ts: row.get(4)?,
-                foreground_secs: row.get(5)?,
-                background_secs: row.get(6)?,
-                icon_png: row.get(7)?,
+                app_id: row.get(0)?,
+                name: row.get(1)?,
+                start_ts: row.get(2)?,
+                end_ts: row.get(3)?,
+                foreground_secs: row.get(4)?,
+                background_secs: row.get(5)?,
+                icon_png: row.get(6)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -289,20 +273,6 @@ impl Database {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    pub fn app_daily_for(&self, app_id: &str, day: &str) -> Result<AppDaily> {
-        let mut stmt = self.conn.prepare(
-            "SELECT COALESCE(SUM(foreground_secs), 0), COALESCE(SUM(background_secs), 0)
-             FROM sessions WHERE app_id = ?1 AND day = ?2",
-        )?;
-        let daily = stmt.query_row(params![app_id, day], |row| {
-            Ok(AppDaily {
-                foreground_secs: row.get(0)?,
-                background_secs: row.get(1)?,
-            })
-        })?;
-        Ok(daily)
-    }
-
     /// Sum of foreground/background seconds for an inclusive day range.
     pub fn totals_between(&self, start_day: &str, end_day: &str) -> Result<(i64, i64)> {
         let totals = self.conn.query_row(
@@ -316,7 +286,7 @@ impl Database {
 
     pub fn known_apps(&self, limit: usize) -> Result<Vec<AppUsage>> {
         let mut stmt = self.conn.prepare(
-            "SELECT a.app_id, a.name, a.exe_path, 0, 0, 0, a.last_seen, a.icon_png
+            "SELECT a.app_id, a.name, a.exe_path, 0, 0, 0, a.last_seen, NULL
              FROM apps a
              ORDER BY a.last_seen DESC
              LIMIT ?1",
@@ -330,7 +300,8 @@ impl Database {
                 background_secs: 0,
                 sessions: 0,
                 last_seen: row.get(6)?,
-                icon_png: row.get(7)?,
+                // The settings list only needs names; do not load icon BLOBs.
+                icon_png: None,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -377,10 +348,6 @@ impl Database {
 
     pub fn checkpoint(&self) {
         let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
-    }
-
-    pub fn connection(&self) -> &Connection {
-        &self.conn
     }
 }
 

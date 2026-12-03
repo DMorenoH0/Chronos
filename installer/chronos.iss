@@ -3,7 +3,7 @@
 ; Produces: installer\output\Chronos_Setup.exe
 
 #define MyAppName "Chronos"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Chronos contributors"
 #define MyAppURL "https://github.com/DMorenoH0/Chronos"
 #define MyAppExeName "Chronos.exe"

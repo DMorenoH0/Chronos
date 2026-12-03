@@ -8,6 +8,7 @@ pub struct AppUsage {
     pub foreground_secs: i64,
     pub background_secs: i64,
     pub sessions: i64,
+    #[allow(dead_code)]
     pub last_seen: i64,
     pub icon_png: Option<Vec<u8>>,
 }
@@ -33,7 +34,6 @@ impl DayTotal {
 
 #[derive(Debug, Clone, Default)]
 pub struct SessionRow {
-    pub id: i64,
     pub app_id: String,
     pub name: String,
     pub start_ts: i64,
@@ -47,25 +47,4 @@ impl SessionRow {
     pub fn total_secs(&self) -> i64 {
         self.foreground_secs + self.background_secs
     }
-}
-
-/// Aggregate for a single app on a single day.
-#[derive(Debug, Clone, Default)]
-pub struct AppDaily {
-    pub foreground_secs: i64,
-    pub background_secs: i64,
-}
-
-impl AppDaily {
-    pub fn total_secs(&self) -> i64 {
-        self.foreground_secs + self.background_secs
-    }
-}
-
-/// A single tracked application, as identified by the engine.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AppInfo {
-    pub app_id: String,
-    pub name: String,
-    pub exe_path: Option<String>,
 }

@@ -2,10 +2,9 @@
 
 use super::theme::Palette;
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, RichText, Sense, Stroke,
-    TextStyle, Ui, Vec2,
+    Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 pub fn card(ui: &mut Ui, p: Palette, add: impl FnOnce(&mut Ui)) -> egui::InnerResponse<()> {
     egui::Frame::new()
@@ -123,13 +122,7 @@ pub enum NavIcon {
     History,
     Settings,
     Clock,
-    Play,
-    Pause,
     Search,
-    Trash,
-    Folder,
-    Check,
-    Close,
 }
 
 pub fn paint_nav_icon(
@@ -210,99 +203,12 @@ pub fn paint_nav_icon(
             painter.line_segment([c, c + Vec2::new(0.0, -r * 0.55)], stroke);
             painter.line_segment([c, c + Vec2::new(r * 0.42, r * 0.3)], stroke);
         }
-        NavIcon::Play => {
-            painter.add(egui::Shape::convex_polygon(
-                vec![
-                    c + Vec2::new(-r * 0.5, -r * 0.7),
-                    c + Vec2::new(r * 0.75, 0.0),
-                    c + Vec2::new(-r * 0.5, r * 0.7),
-                ],
-                color,
-                Stroke::NONE,
-            ));
-        }
-        NavIcon::Pause => {
-            for dx in [-0.35f32, 0.35] {
-                let bar = Rect::from_center_size(
-                    c + Vec2::new(dx * r, 0.0),
-                    Vec2::new(r * 0.34, r * 1.4),
-                );
-                painter.rect_filled(bar, CornerRadius::same(1), color);
-            }
-        }
         NavIcon::Search => {
             painter.circle_stroke(c + Vec2::new(-r * 0.15, -r * 0.15), r * 0.55, stroke);
             painter.line_segment(
                 [
                     c + Vec2::new(r * 0.25, r * 0.25),
                     c + Vec2::new(r * 0.75, r * 0.75),
-                ],
-                stroke,
-            );
-        }
-        NavIcon::Trash => {
-            let body = Rect::from_min_max(
-                Pos2::new(rect.left() + r * 0.3, rect.top() + r * 0.45),
-                Pos2::new(rect.right() - r * 0.3, rect.bottom()),
-            );
-            painter.rect_stroke(
-                body,
-                CornerRadius::same(2),
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(rect.left() + r * 0.15, rect.top() + r * 0.35),
-                    Pos2::new(rect.right() - r * 0.15, rect.top() + r * 0.35),
-                ],
-                stroke,
-            );
-        }
-        NavIcon::Folder => {
-            let body = Rect::from_min_max(Pos2::new(rect.left(), rect.top() + r * 0.3), rect.max);
-            painter.rect_stroke(
-                body,
-                CornerRadius::same(3),
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(body.left(), body.top()),
-                    Pos2::new(body.left() + r * 0.5, body.top()),
-                ],
-                stroke,
-            );
-        }
-        NavIcon::Check => {
-            painter.line_segment(
-                [
-                    c + Vec2::new(-r * 0.6, 0.0),
-                    c + Vec2::new(-r * 0.1, r * 0.5),
-                ],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    c + Vec2::new(-r * 0.1, r * 0.5),
-                    c + Vec2::new(r * 0.65, -r * 0.5),
-                ],
-                stroke,
-            );
-        }
-        NavIcon::Close => {
-            painter.line_segment(
-                [
-                    c + Vec2::new(-r * 0.55, -r * 0.55),
-                    c + Vec2::new(r * 0.55, r * 0.55),
-                ],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    c + Vec2::new(r * 0.55, -r * 0.55),
-                    c + Vec2::new(-r * 0.55, r * 0.55),
                 ],
                 stroke,
             );
@@ -383,12 +289,18 @@ pub fn segmented(ui: &mut Ui, p: Palette, options: &[&str], selected: &mut usize
 
 pub struct IconCache {
     textures: HashMap<String, Option<egui::TextureHandle>>,
+    order: VecDeque<String>,
+    max_entries: usize,
 }
 
 impl Default for IconCache {
     fn default() -> Self {
         Self {
             textures: HashMap::new(),
+            order: VecDeque::new(),
+            // Only a few dozen icons are visible at once; cap the GPU/CPU
+            // texture cache so long-running sessions cannot grow without bound.
+            max_entries: 96,
         }
     }
 }
@@ -409,8 +321,16 @@ impl IconCache {
             }
         }
         let png = png?;
+        self.order.retain(|key| key != app_id);
+        while self.textures.len() >= self.max_entries {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.textures.remove(&oldest);
+        }
         let Ok(image) = image::load_from_memory(png) else {
             self.textures.insert(app_id.to_string(), None);
+            self.order.push_back(app_id.to_string());
             return None;
         };
         let image = image.to_rgba8();
@@ -423,11 +343,13 @@ impl IconCache {
         );
         self.textures
             .insert(app_id.to_string(), Some(texture.clone()));
+        self.order.push_back(app_id.to_string());
         Some(texture)
     }
 
     pub fn clear(&mut self) {
         self.textures.clear();
+        self.order.clear();
     }
 }
 
@@ -493,12 +415,4 @@ fn fallback_color(app_id: &str, p: Palette) -> Color32 {
     ];
     let base = palette[(hash as usize) % palette.len()];
     Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 235)
-}
-
-pub fn text_style(ui: &Ui, style: TextStyle) -> FontId {
-    ui.style()
-        .text_styles
-        .get(&style)
-        .cloned()
-        .unwrap_or_default()
 }
